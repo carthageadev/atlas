@@ -229,6 +229,11 @@ def parse_listing(markup: bytes | str) -> Listing:
             )
         if not path:
             continue
+        # qBittorrent incomplete downloads ("<game>.zip.!qB") are listed by
+        # the source alongside complete files, but they are partial files --
+        # indexing them would hand users broken downloads.
+        if is_file and path.lower().endswith(".!qb"):
+            continue
 
         if is_file:
             title = link.get_text().strip().lstrip(ICONS).strip()

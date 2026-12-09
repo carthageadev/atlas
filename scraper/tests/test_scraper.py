@@ -98,6 +98,10 @@ class ParseListingTests(unittest.TestCase):
     def test_unsafe_paths_are_dropped(self):
         self.assertFalse(any(".." in f.path for f in self.listing.files))
 
+    def test_partial_downloads_are_skipped(self):
+        self.assertFalse(any(f.path.lower().endswith(".!qb") for f in self.listing.files))
+        self.assertNotIn("Partial Game (USA).zip.!qB", self.by_name)
+
     def test_root_listing(self):
         root = scraper.parse_listing(fixture("root.html"))
         self.assertEqual(
