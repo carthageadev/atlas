@@ -5,7 +5,7 @@ Search from https://lolroms.com
 Live at https://carthageadev.github.io/atlas
 
 ## How it works
-Program runs weekly and builds `data/roms.json.gz` + `data/meta.json`. Frontend loads the archive and searches in the browser. Download links are built from each rom's source path.
+Program runs monthly (GitHub Actions cron, 1st of the month 03:00 UTC) and builds `data/roms.json.gz` + `data/meta.json`. Frontend loads the archive and searches in the browser. Download links are built from each rom's source path.
 
 ## Platforms indexed
 Popular Nintendo, SEGA and Sony systems only, nothing newer than

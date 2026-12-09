@@ -2,7 +2,9 @@
 
 on:
   schedule:
-    - cron: '0 3 * * 1'
+    # Monthly on the 1st at 03:00 UTC (GitHub cron is best-effort and may
+    # run a little late, never more than a day or so).
+    - cron: '0 3 1 * *'
   workflow_dispatch:
     inputs:
       allow_shrink:
