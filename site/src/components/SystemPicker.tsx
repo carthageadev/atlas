@@ -1,13 +1,12 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { POPULAR, type Scope, type System, type SystemIndex } from "../lib/systems";
 
-const MAKERS_SHOWN = 14;
-
-export function Chip({ label, count, onClick, title, strong }: { label: string; count?: number; onClick: () => void; title?: string; strong?: boolean }) {
+export function Chip({ label, count, onClick, title, strong, tabIndex }: { label: string; count?: number; onClick: () => void; title?: string; strong?: boolean; tabIndex?: number }) {
 	return (
 		<button
-			className={`border px-2.5 py-1 text-[11px] transition-colors hover:border-acc hover:text-acc ${strong ? "border-neutral-700 text-neutral-200" : "border-neutral-800 text-neutral-400"}`}
+			className={`shrink-0 whitespace-nowrap border px-2.5 py-1 text-[11px] transition-colors hover:border-acc hover:text-acc ${strong ? "border-neutral-700 text-neutral-200" : "border-neutral-800 text-neutral-400"}`}
 			onClick={onClick}
+			tabIndex={tabIndex}
 			title={title}
 			type="button"
 		>
@@ -17,65 +16,129 @@ export function Chip({ label, count, onClick, title, strong }: { label: string; 
 	);
 }
 
-function Heading({ children }: { children: string }) {
-	return <h2 className="mb-3 text-[10px] uppercase tracking-[0.16em] text-neutral-600">{children}</h2>;
-}
-
 interface Props {
 	index: SystemIndex;
 	onPick: (scope: Scope) => void;
 }
 
+/** Landing picks: one endlessly drifting row of popular systems (no
+ * scrollbar). It moves on its own, pauses while hovered/focused, and can
+ * be dragged or swiped with mouse or touch; a plain click still picks. */
 export function SystemPicker({ index, onPick }: Props) {
-	const [expanded, setExpanded] = useState(false);
+	const trackRef = useRef<HTMLDivElement>(null);
+	const groupRef = useRef<HTMLDivElement>(null);
+	const setWRef = useRef(0);
+	const offsetRef = useRef(0);
+	const movedRef = useRef(0);
+	const dragRef = useRef<{ x: number; pos: number } | null>(null);
+	const pausedRef = useRef(false);
+	const reducedRef = useRef(false);
 
 	const popular = useMemo(
 		() => POPULAR.map((key) => index.byKey.get(key)).filter((system): system is System => Boolean(system)),
 		[index],
 	);
-	const groups = useMemo(() => {
-		const byMaker = new Map<string, System[]>();
-		for (const system of index.systems) {
-			if (!system.console) continue;
-			byMaker.set(system.company, [...(byMaker.get(system.company) ?? []), system]);
-		}
-		for (const list of byMaker.values()) list.sort((a, b) => a.label.localeCompare(b.label));
-		return [...index.makers].sort((a, b) => a.company.localeCompare(b.company, undefined, { sensitivity: "base" })).map((maker) => ({ ...maker, systems: byMaker.get(maker.company) ?? [] }));
-	}, [index]);
+
+	const wrap = useCallback((value: number) => {
+		const w = setWRef.current;
+		if (w <= 0) return value;
+		const o = value % w;
+		return o > 0 ? o - w : o;
+	}, []);
+
+	const apply = useCallback(() => {
+		if (trackRef.current) trackRef.current.style.transform = `translateX(${offsetRef.current}px)`;
+	}, []);
+
+	const measure = useCallback(() => {
+		const g = groupRef.current;
+		if (!g) return;
+		const first = setWRef.current === 0;
+		setWRef.current = g.offsetWidth;
+		if (first && setWRef.current > 0) offsetRef.current = -setWRef.current;
+		offsetRef.current = wrap(offsetRef.current);
+		apply();
+	}, [apply, wrap]);
+
+	useEffect(() => {
+		reducedRef.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		measure();
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+		if (groupRef.current && ro) ro.observe(groupRef.current);
+		window.addEventListener("resize", measure);
+		document.fonts?.ready.then(measure).catch(() => {});
+		return () => {
+			ro?.disconnect();
+			window.removeEventListener("resize", measure);
+		};
+	}, [measure, popular]);
+
+	useEffect(() => {
+		let raf = 0;
+		let last = performance.now();
+		const tick = (now: number) => {
+			const dt = Math.min(now - last, 100);
+			last = now;
+			if (!reducedRef.current && !pausedRef.current && !dragRef.current && setWRef.current > 0) {
+				offsetRef.current = wrap(offsetRef.current + (dt / 1000) * 40);
+				apply();
+			}
+			raf = requestAnimationFrame(tick);
+		};
+		raf = requestAnimationFrame(tick);
+		return () => cancelAnimationFrame(raf);
+	}, [apply, wrap]);
 
 	const pick = (system: System) => onPick({ company: system.company, console: system.console });
+	const chips = (tabIndex?: number) =>
+		popular.map((system) => <Chip count={system.count} key={system.key} label={system.label} onClick={() => pick(system)} tabIndex={tabIndex} title={system.key} />);
 
 	return (
-		<section className="fade-in mx-auto max-w-3xl px-5 pb-28 pt-4 sm:px-8">
-			<Heading>popular systems</Heading>
-			<div className="flex flex-wrap gap-2">
-				{popular.map((system) => <Chip count={system.count} key={system.key} label={system.label} onClick={() => pick(system)} title={system.key} />)}
-			</div>
-
-			<div className="mt-9">
-				<Heading>makers</Heading>
-				<div className="flex flex-wrap gap-2">
-					{index.makers.slice(0, MAKERS_SHOWN).map((maker) => <Chip count={maker.count} key={maker.company} label={maker.company} onClick={() => onPick({ company: maker.company, console: "" })} />)}
-					<button className="px-2.5 py-1 text-[11px] text-neutral-500 transition-colors hover:text-acc" onClick={() => setExpanded((value) => !value)} type="button">
-						{expanded ? "hide all systems" : `all ${index.systems.length} systems`}
-					</button>
+		<section className="fade-in mx-auto w-full max-w-4xl px-5 pb-20 sm:px-8">
+			<div
+				aria-label="Popular systems"
+				className="cursor-grab overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_28px,black_calc(100%-28px),transparent)] [touch-action:pan-y] active:cursor-grabbing"
+				onBlurCapture={() => { pausedRef.current = false; }}
+				onClickCapture={(event) => {
+					if (movedRef.current > 6) {
+						event.preventDefault();
+						event.stopPropagation();
+					}
+					movedRef.current = 0;
+				}}
+				onFocusCapture={() => { pausedRef.current = true; }}
+				onPointerCancel={() => { dragRef.current = null; }}
+				onPointerDown={(event) => {
+					if (event.pointerType === "mouse" && event.button !== 0) return;
+					dragRef.current = { x: event.clientX, pos: offsetRef.current };
+					movedRef.current = 0;
+					try {
+						event.currentTarget.setPointerCapture(event.pointerId);
+					} catch {
+						// Synthetic or already-released pointer; dragging still works via hover tracking.
+					}
+				}}
+				onPointerLeave={() => { if (!dragRef.current) pausedRef.current = false; }}
+				onPointerEnter={() => { pausedRef.current = true; }}
+				onPointerMove={(event) => {
+					const drag = dragRef.current;
+					if (!drag) return;
+					const dx = event.clientX - drag.x;
+					movedRef.current = Math.max(movedRef.current, Math.abs(dx));
+					offsetRef.current = wrap(drag.pos + dx);
+					apply();
+				}}
+				onPointerUp={() => { dragRef.current = null; }}
+			>
+				<div className="flex w-max will-change-transform" ref={trackRef}>
+					<div className="flex shrink-0 gap-2 pr-2" ref={groupRef}>
+						{chips()}
+					</div>
+					<div aria-hidden="true" className="flex shrink-0 gap-2 pr-2">
+						{chips(-1)}
+					</div>
 				</div>
 			</div>
-
-			{expanded ? (
-				<div className="mt-9 space-y-6 border-t border-neutral-900 pt-7">
-					{groups.map((group) => (
-						<div key={group.company}>
-							<div className="mb-2"><Chip count={group.count} label={group.company} onClick={() => onPick({ company: group.company, console: "" })} strong /></div>
-							{group.systems.length > 1 ? (
-								<div className="flex flex-wrap gap-2 pl-4">
-									{group.systems.map((system) => <Chip count={system.count} key={system.key} label={system.label} onClick={() => pick(system)} title={system.key} />)}
-								</div>
-							) : null}
-						</div>
-					))}
-				</div>
-			) : null}
 		</section>
 	);
 }

@@ -192,14 +192,13 @@ export default function App() {
 
 	const active = query.trim().length > 0 || scope !== null;
 	return (
-		<div className="atmosphere min-h-screen">
-			<header className={`z-20 transition-[padding,background-color] duration-150 ease-out ${active ? "sticky top-0 bg-[#0c0d0b]/90 py-4 backdrop-blur-md" : "relative pt-[22vh] sm:pt-[24vh]"}`}>
-				<div className="mx-auto max-w-3xl px-5 sm:px-8">
+		<div className={`atmosphere ${active ? "min-h-screen" : "flex h-[100dvh] flex-col overflow-hidden"}`}>
+			<header className={`z-20 transition-[padding,background-color] duration-150 ease-out ${active ? "sticky top-0 bg-[#0c0d0b]/90 py-4 backdrop-blur-md" : "relative flex flex-1 flex-col justify-center"}`}>
+				<div className="mx-auto w-full max-w-4xl px-5 sm:px-8">
 					<div className={`grid transition-[grid-template-rows,opacity] duration-150 ease-out ${active ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"}`}>
 						<div className="overflow-hidden">
-							<div className="flex flex-col items-center pb-14">
+							<div className="flex flex-col items-center pb-8">
 								<BigLogo />
-								<p className="mt-8 text-[11px] tracking-[0.12em] text-neutral-600">a shared game index</p>
 							</div>
 						</div>
 					</div>
@@ -213,7 +212,7 @@ export default function App() {
 			</header>
 
 			{loadError ? (
-				<main className="mx-auto max-w-3xl px-5 py-20 sm:px-8">
+				<main className="mx-auto w-full max-w-3xl px-5 py-10 sm:px-8">
 					<div className="border-y border-red-300/20 py-8">
 						<p className="text-[12px] text-red-200">Could not load the shared index.</p>
 						<p className="mt-2 break-words text-[11px] leading-5 text-neutral-600">{loadError}</p>
@@ -226,9 +225,8 @@ export default function App() {
 
 			{!loadError && active && (
 				<main className="fade-in mx-auto max-w-3xl px-5 pb-24 pt-8 sm:px-8">
-					<div className="mb-4 flex items-center justify-between text-[10px] uppercase tracking-[0.12em] text-neutral-600">
+					<div className="mb-4 text-[10px] uppercase tracking-[0.12em] text-neutral-600">
 						<span>{roms.length ? `${hits.length.toLocaleString()} ${hits.length === 1 ? "match" : "matches"}` : status}</span>
-						<span className="hidden sm:inline">up/down to select / enter to open</span>
 					</div>
 
 					{roms.length > 0 && (

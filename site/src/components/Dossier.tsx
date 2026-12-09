@@ -22,8 +22,7 @@ export function Dossier({ rom }: { rom: RomEntry }) {
 
 	return (
 		<article>
-			<p className="text-[10px] uppercase tracking-[0.18em] text-neutral-600">atlas record</p>
-			<h2 className="mt-8 max-w-xl text-2xl leading-snug tracking-[-0.03em] text-neutral-100 sm:text-3xl">{rom.title}</h2>
+			<h2 className="max-w-xl text-2xl leading-snug tracking-[-0.03em] text-neutral-100 sm:text-3xl">{rom.title}</h2>
 			<p className="mt-3 break-all text-[12px] text-acc-dim">{url}</p>
 
 			<dl className="mt-9 grid grid-cols-2 gap-x-8 gap-y-7 border-y border-neutral-800 py-7 sm:grid-cols-3">

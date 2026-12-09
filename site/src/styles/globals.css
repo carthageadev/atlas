@@ -2,8 +2,8 @@
 
 @theme {
 	--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	--color-acc: #e6ff5c;
-	--color-acc-dim: #77832f;
+	--color-acc: #e9e9e1;
+	--color-acc-dim: #83837a;
 	--color-ink: #0c0d0b;
 }
 
@@ -32,13 +32,13 @@ input {
 }
 
 ::selection {
-	background: #e6ff5c;
+	background: #e9e9e1;
 	color: #0c0d0b;
 }
 
 .atmosphere {
 	background:
-		radial-gradient(circle at 50% -15%, rgba(230, 255, 92, 0.055), transparent 34rem),
+		radial-gradient(circle at 50% -15%, rgba(233, 233, 225, 0.045), transparent 34rem),
 		#0c0d0b;
 }
 
