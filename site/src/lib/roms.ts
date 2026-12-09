@@ -28,9 +28,11 @@ const SOURCE_ORIGIN = (import.meta.env.VITE_SOURCE_ORIGIN?.trim() || "https://lo
 
 let inFlight: Promise<RomIndex> | null = null;
 
-/** Direct download link, built from the rom path so it survives index changes. */
+/** Direct download link, built from the rom path so it survives index changes.
+ * Path-style on purpose: the source dropped its ?file= endpoint in its reorg
+ * (?file= now returns the home page), files are served at their path. */
 export function romDownloadUrl(rom: Pick<RomEntry, "id">): string {
-	return `${SOURCE_ORIGIN}/?file=${encodeURIComponent(rom.id.replace(/^\//, ""))}`;
+	return `${SOURCE_ORIGIN}${rom.id.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 /** Four digit year from the index date, or null when there is none. */

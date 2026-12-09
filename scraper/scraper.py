@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Protocol
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -36,75 +36,58 @@ from urllib3.util.retry import Retry
 
 log = logging.getLogger("atlas")
 
-SCHEMA_VERSION = 2
+# Schema 3: the source reorganised (path-style links instead of ?dir=/?file=,
+# Sony split into top-level "Sony - PlayStation*" folders, Famicom renamed to
+# "Nintendo Entertainment System", Genesis to "Mega Drive - Genesis", ...) and
+# the index now covers only the popular Nintendo/SEGA/Sony platforms below.
+SCHEMA_VERSION = 3
 BASE_URL = os.environ.get("ATLAS_BASE_URL", "https://lolroms.com").rstrip("/")
 
-# Top level directories to index. Names must match the source exactly. The crawl
-# refuses to run when one of them disappears, so a rename cannot silently drop
-# a whole platform from the index. "Audio [FLAC]" and "fixdats" are left out on
-# purpose: they are music and DAT files, not games.
-ROOTS = (
-    "Acorn",
-    "ACT - Apricot PC Xi",
-    "Amstrad - CPC",
-    "Analogue Pocket",
-    "APF",
-    "Apple",
-    "Arcade",
-    "Arduboy",
-    "Atari",
-    "Bally - Astrocade",
-    "Bandai",
-    "Benesse",
-    "Bit Corporation - Gamate",
-    "CASIO",
-    "ColecoVision",
-    "Commodore",
-    "Digital Media Cartridge - Firecore",
-    "Emerson - Arcadia 2001",
-    "Entex - Adventure Vision",
-    "Epoch",
-    "Evercade",
-    "Fairchild - Channel F",
-    "Fujitsu",
-    "Funtech - Super Acan",
-    "GamePark",
-    "GCE - Vectrex",
-    "Hartung - Game Master",
-    "Hitachi - S1",
-    "IBM - PC & Compatibles",
-    "Interton - VC 4000",
-    "Konami - Picno",
-    "LeapFrog",
-    "Luxor - ABC 800",
-    "Magnavox - Odyssey 2",
-    "Mattel",
-    "Microsoft",
-    "NEC",
-    "Nichibutsu - My Vision",
-    "Nintendo",
-    "Ouya",
-    "Panasonic - 3DO",
-    "Philips",
-    "Playdate",
-    "Pokéhacks",
-    "RCA - Studio II",
-    "Sanyo - MBC-550",
-    "SEGA",
-    "Sharp",
-    "Sinclair - ZX Spectrum +3",
-    "SNK",
-    "SONY",
-    "TeleNova - Compis",
-    "Texas Instruments - 99-4A",
-    "Toshiba",
-    "VM Labs - NUON",
-    "VTech",
-    "Watara - Supervision",
-    "Welback - Mega Duck",
-    "Yamaha - Copera",
-    "Zeebo",
+# The only platforms indexed: (source path prefix, company, console). Source
+# names must match the site exactly; the crawl refuses to publish when one of
+# them comes back empty, so a rename cannot silently drop a platform. Sub
+# folders below a prefix (T-En, CDN, BIOS, ...) belong to that platform.
+# Newest systems are Wii (2006), PSP/PS2/DS (2004) and GameCube (2001):
+# nothing newer (no Wii U, 3DS, PS3, ...) and no obscure makers are indexed.
+PLATFORMS = (
+    ("Nintendo/Game & Watch", "Nintendo", "Game & Watch"),
+    ("Nintendo/Nintendo Entertainment System", "Nintendo", "Nintendo Entertainment System"),
+    ("Nintendo/Super Famicom", "Nintendo", "Super Famicom"),
+    ("Nintendo/Virtual Boy", "Nintendo", "Virtual Boy"),
+    ("Nintendo/Game Boy", "Nintendo", "Game Boy"),
+    ("Nintendo/Game Boy Color", "Nintendo", "Game Boy Color"),
+    ("Nintendo/Game Boy Advance", "Nintendo", "Game Boy Advance"),
+    ("Nintendo/Nintendo 64", "Nintendo", "Nintendo 64"),
+    ("Nintendo/GameCube", "Nintendo", "GameCube"),
+    ("Nintendo/DS", "Nintendo", "DS"),
+    ("Nintendo/Wii", "Nintendo", "Wii"),
+    ("SEGA/SG-1000 - SC-3000", "SEGA", "SG-1000 - SC-3000"),
+    ("SEGA/Master System - Mark III", "SEGA", "Master System - Mark III"),
+    ("SEGA/Mega Drive - Genesis", "SEGA", "Mega Drive - Genesis"),
+    ("SEGA/Game Gear", "SEGA", "Game Gear"),
+    ("SEGA/Saturn", "SEGA", "Saturn"),
+    ("SEGA/DreamCast", "SEGA", "DreamCast"),
+    ("Sony - PlayStation", "SONY", "PlayStation"),
+    ("Sony - PlayStation 2", "SONY", "PlayStation 2"),
+    ("Sony - PlayStation Portable", "SONY", "PlayStation Portable"),
 )
+
+ROOTS = tuple(prefix for prefix, _company, _console in PLATFORMS)
+
+
+def platform_for_path(path: str) -> tuple[str, str] | None:
+    """(company, console) for a source path, by longest PLATFORMS prefix.
+
+    Matching is on whole segments and the longest prefix wins, so
+    "Sony - PlayStation 2/..." does not match "Sony - PlayStation" and
+    "Nintendo/Game Boy Color/..." does not match "Nintendo/Game Boy".
+    """
+    best: tuple[str, str, str] | None = None
+    for prefix, company, console in PLATFORMS:
+        if path == prefix or path.startswith(prefix + "/"):
+            if best is None or len(prefix) > len(best[0]):
+                best = (prefix, company, console)
+    return (best[1], best[2]) if best else None
 
 # The source sits behind a bot filter that answers 403 to short user agents.
 USER_AGENT = (
@@ -121,6 +104,9 @@ ICONS = "\U0001F4C4\U0001F4C1\ufe0f"
 SIZE_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:[KMGT]i?B|B)", re.IGNORECASE)
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DMY_DATE_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
+# A suffix like ".7z" or ".zip" (must contain a letter, so folders such as
+# "NES2.0" or "v1.01" are not mistaken for files).
+FILE_SUFFIX_RE = re.compile(r"\.(?=.*[A-Za-z])[A-Za-z0-9]{2,10}$")
 
 
 class ListingError(Exception):
@@ -223,31 +209,53 @@ def parse_listing(markup: bytes | str) -> Listing:
         link = row.find("a", href=True)
         if link is None:
             continue
-        query = parse_qs(urlsplit(link["href"]).query)
+        meta = row.select_one("span.file-meta")
+        split = urlsplit(link["href"])
+        query = parse_qs(split.query)
 
-        if "dir" in query:
-            path = clean_path(query["dir"][0])
-            if path:
-                folders.append(path)
-        elif "file" in query:
-            path = clean_path(query["file"][0])
-            if not path:
-                continue
+        # Legacy layout: links were ?dir=<path> / ?file=<path>. The current
+        # site uses path-style links ("/Nintendo/Wii/Game (USA).7z") and
+        # ignores ?dir= entirely, so both shapes are accepted here.
+        if "dir" in query or "file" in query:
+            is_file = "file" in query
+            path = clean_path(unquote(query["file" if is_file else "dir"][0]))
+        else:
+            path = clean_path(unquote(split.path))
+            # Folders have no file-meta span; files do. A file without meta
+            # is still recognised by its suffix ("...zip.!qB" partials have
+            # meta; ".7z"/".zip" files are caught either way).
+            is_file = meta is not None or (
+                path is not None and bool(FILE_SUFFIX_RE.search(posixpath.basename(path)))
+            )
+        if not path:
+            continue
+
+        if is_file:
             title = link.get_text().strip().lstrip(ICONS).strip()
             if not title:
                 title = posixpath.splitext(posixpath.basename(path))[0]
-            meta = row.select_one("span.file-meta")
             date, size = parse_file_meta(meta.get_text(" ", strip=True)) if meta else ("", "")
             files.append(FileRow(path=path, title=title, date=date, size=size))
+        else:
+            folders.append(path)
 
     return Listing(folders=tuple(folders), files=tuple(files))
 
 
 def build_entry(row: FileRow) -> dict[str, str]:
-    """Turn a crawled file into an index record."""
+    """Turn a crawled file into an index record.
+
+    ``id`` stays the source path (that is what download links are built
+    from); company/console are the canonical platform, so e.g. files under
+    "Sony - PlayStation 2/T-En/..." are SONY / PlayStation 2.
+    """
     parts = row.path.split("/")
-    company = parts[0]
-    console = parts[1] if len(parts) > 2 else ""
+    mapped = platform_for_path(row.path)
+    if mapped:
+        company, console = mapped
+    else:  # ad-hoc --root crawls outside PLATFORMS keep the old split
+        company = parts[0]
+        console = parts[1] if len(parts) > 2 else ""
     folder = "/" + "/".join(parts[:-1])
     return {
         "id": "/" + row.path,
@@ -292,13 +300,17 @@ class Client:
         self,
         base_url: str = BASE_URL,
         *,
-        retries: int = 4,
+        retries: int = 1,
         delay: float = 0.25,
-        timeout: tuple[float, float] = (10, 90),
+        # Read timeout must outlast Cloudflare's ~125s gateway limit so a
+        # slow origin page comes back as a retryable 524, not a timeout.
+        timeout: tuple[float, float] = (10, 150),
+        retry_pause: float = 5.0,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._retries = retries
         self._timeout = timeout
+        self._retry_pause = retry_pause
         self._limiter = RateLimiter(delay)
         self._local = threading.local()
 
@@ -307,7 +319,7 @@ class Client:
         if session is None:
             retry = Retry(
                 total=self._retries,
-                backoff_factor=1.5,
+                backoff_factor=2.0,
                 status_forcelist=RETRY_STATUSES,
                 allowed_methods=("GET",),
                 respect_retry_after_header=True,
@@ -321,14 +333,28 @@ class Client:
         return session
 
     def listing(self, path: str) -> Listing:
-        self._limiter.wait()
-        params = {"dir": path} if path else None
-        try:
-            response = self._session().get(f"{self._base_url}/", params=params, timeout=self._timeout)
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise ListingError(f"request failed: {exc}") from exc
-        return parse_listing(response.content)
+        # Path-style URL (the site ignores ?dir= since its reorg). The origin
+        # is slow on big directories and sometimes answers 524/522 while it
+        # generates a page; once generated, the page is cache-warm and loads
+        # in seconds. So retry a few times, spaced out -- hammering the
+        # origin with rapid retries only makes the 5xxs worse. The adapter
+        # adds at most `retries` extra attempts per try here.
+        url = f"{self._base_url}/{quote(path, safe='/')}" if path else f"{self._base_url}/"
+        error: Exception | None = None
+        for attempt in range(3):
+            self._limiter.wait()
+            try:
+                response = self._session().get(url, timeout=self._timeout)
+                response.raise_for_status()
+                return parse_listing(response.content)
+            except requests.RequestException as exc:
+                error = ListingError(f"request failed: {exc}")
+            except ListingError as exc:
+                error = exc
+            if attempt < 2:
+                time.sleep(self._retry_pause * (attempt + 1))
+        assert error is not None
+        raise error
 
 
 # --------------------------------------------------------------------------
@@ -394,6 +420,26 @@ def crawl(fetch: Callable[[str], Listing], roots: Iterable[str], workers: int = 
 # --------------------------------------------------------------------------
 
 
+def expected_platforms(roots: Iterable[str]) -> list[tuple[str, str]]:
+    """Canonical (company, console) each root must produce files for.
+
+    A PLATFORMS prefix maps to its canonical pair. Any other root with a
+    "/" is taken as company/console split at the first segment; a bare
+    top-level name means "any console of this company" (console == "").
+    """
+    expected: list[tuple[str, str]] = []
+    for root in roots:
+        mapped = platform_for_path(root)
+        if mapped:
+            expected.append(mapped)
+        elif "/" in root:
+            company, console = root.split("/", 1)
+            expected.append((company, console))
+        else:
+            expected.append((root, ""))
+    return expected
+
+
 def validate(
     entries: list[dict[str, str]],
     roots: Iterable[str],
@@ -406,10 +452,14 @@ def validate(
     if total < MIN_TOTAL:
         problems.append(f"only {total} files found, expected at least {MIN_TOTAL}")
 
-    counts = Counter(entry["company"] for entry in entries)
-    for root in roots:
-        if counts.get(root, 0) == 0:
-            problems.append(f"no files found under {root!r}")
+    by_company = Counter(entry["company"] for entry in entries)
+    by_platform = Counter((entry["company"], entry["console"]) for entry in entries)
+    for company, console in expected_platforms(roots):
+        if console:
+            if by_platform.get((company, console), 0) == 0:
+                problems.append(f"no files found under {company}/{console!r}")
+        elif by_company.get(company, 0) == 0:
+            problems.append(f"no files found under {company!r}")
 
     if previous_total and not allow_shrink and total < previous_total * MIN_RATIO:
         problems.append(
@@ -495,7 +545,8 @@ def run(
     except ListingError as exc:
         log.error("cannot read the source root: %s", exc)
         return 1
-    unindexed = sorted(available - set(ROOTS))
+    top_levels = {root.split("/", 1)[0] for root in roots}
+    unindexed = sorted(available - top_levels)
     if unindexed:
         log.info("source has %d top level directories that are not indexed", len(unindexed))
 
@@ -517,6 +568,15 @@ def run(
     )
 
     previous = read_meta(out_dir / "meta.json") if check_previous else None
+    # A schema change means the platform set itself changed on purpose, so
+    # the shrink guard (which compares against the old, larger index) is off.
+    if previous and previous.get("schema") != SCHEMA_VERSION:
+        log.info(
+            "previous index schema %s != %s, ignoring shrink guard",
+            previous.get("schema"),
+            SCHEMA_VERSION,
+        )
+        previous = None
     previous_total = previous.get("totalFiles") if previous else None
     problems = validate(entries, roots, previous_total, allow_shrink)
     if problems:
@@ -553,11 +613,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         dest="roots",
         metavar="NAME",
-        help="only crawl this top level directory (repeatable, implies no shrink check)",
+        help="only crawl this source directory, e.g. Nintendo/Wii (repeatable, implies no shrink check)",
     )
     parser.add_argument("--workers", type=int, default=4, help="parallel requests")
     parser.add_argument("--delay", type=float, default=0.25, help="minimum seconds between requests")
-    parser.add_argument("--retries", type=int, default=4, help="retries per request")
+    parser.add_argument("--retries", type=int, default=1, help="adapter retries per request (listing tries up to 3 times)")
     parser.add_argument("--allow-shrink", action="store_true", help="accept a much smaller index")
     parser.add_argument("--dry-run", action="store_true", help="crawl and validate without writing")
     parser.add_argument("-v", "--verbose", action="store_true")

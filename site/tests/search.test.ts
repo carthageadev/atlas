@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type RomEntry, searchRoms, sizeBytes } from "../src/lib/roms";
+import { type RomEntry, romDownloadUrl, searchRoms, sizeBytes } from "../src/lib/roms";
 import { buildFacets, buildSystemIndex, hasSystemAlias, inScope, parseScope, platformMatches, scopeKey, scopeLabel } from "../src/lib/systems";
 
 function rom(company: string, console: string, title: string, size = "1 MB", date = "2026-01-01"): RomEntry {
@@ -25,11 +25,11 @@ const roms = [
 	rom("SONY", "PlayStation", "Zelda Clone Racing"),
 	rom("SONY", "PlayStation", "Crash Bandicoot"),
 	rom("Nintendo", "Wii", "Wii Sports"),
-	rom("Nintendo", "Wii U", "Wii Party U"),
+	rom("Nintendo", "GameCube", "Mario Sunshine"),
 	rom("Nintendo", "DS", "Zelda Phantom Hourglass"),
-	rom("Nintendo", "3DS", "Zelda A Link Between Worlds"),
-	rom("Nintendo", "Pokémon Mini", "Pichu Bros"),
-	rom("ColecoVision", "", "Donkey Kong"),
+	rom("Nintendo", "Nintendo 64", "Zelda A Link Between Worlds"),
+	rom("Nintendo", "Game Boy", "Pokémon Pichu Bros"),
+	rom("SEGA", "", "Sonic Clone"),
 ];
 const index = buildSystemIndex(roms);
 
@@ -61,7 +61,7 @@ describe("system index", () => {
 	});
 
 	test("a maker with no system is its own system", () => {
-		expect(index.byKey.get("ColecoVision")?.label).toBe("ColecoVision");
+		expect(index.byKey.get("SEGA")?.label).toBe("SEGA");
 	});
 
 	test("repeated names get the maker as a prefix", () => {
@@ -70,13 +70,13 @@ describe("system index", () => {
 	});
 
 	test("a curated label wins a name clash, the other one gets the maker", () => {
-		const clash = buildSystemIndex([rom("Arcade", "MAME", "x"), rom("Other", "MAME", "y")]);
-		expect(clash.byKey.get("Arcade/MAME")?.label).toBe("MAME");
-		expect(clash.byKey.get("Other/MAME")?.label).toBe("Other MAME");
+		const clash = buildSystemIndex([rom("Nintendo", "Wii", "x"), rom("Other", "Wii", "y")]);
+		expect(clash.byKey.get("Nintendo/Wii")?.label).toBe("Wii");
+		expect(clash.byKey.get("Other/Wii")?.label).toBe("Other Wii");
 	});
 
 	test("labels fall back to the source name", () => {
-		expect(scopeLabel({ company: "Nintendo", console: "Pokémon Mini" }, index)).toBe("Pokémon Mini");
+		expect(scopeLabel({ company: "SEGA", console: "Saturn" }, index)).toBe("Saturn");
 		expect(scopeLabel({ company: "SONY", console: "" }, index)).toBe("SONY");
 	});
 
@@ -109,7 +109,8 @@ describe("aliases and the p: filter", () => {
 	});
 
 	test("accents are ignored", () => {
-		expect(platformMatches(roms[9], "pokemon mini")).toBe(true);
+		expect(platformMatches(roms[9], "game boy")).toBe(true);
+		expect(roms[9].searchText).toContain("pokemon");
 	});
 });
 
@@ -158,7 +159,17 @@ describe("search", () => {
 	});
 
 	test("accent free search finds accented systems", () => {
-		expect(titles("pokemon")).toEqual(["Pichu Bros"]);
+		expect(titles("pokemon")).toEqual(["Pokémon Pichu Bros"]);
+	});
+});
+
+describe("romDownloadUrl", () => {
+	test("builds a path-style url, not the dropped ?file= endpoint", () => {
+		expect(romDownloadUrl({ id: "/Nintendo/Wii/Wii Sports (USA).7z" })).toBe(
+			"https://lolroms.com/Nintendo/Wii/Wii%20Sports%20(USA).7z",
+		);
+		expect(romDownloadUrl(roms[0])).not.toContain("?file=");
+		expect(romDownloadUrl(roms[0])).toContain("/SONY/PlayStation%20Portable/");
 	});
 });
 

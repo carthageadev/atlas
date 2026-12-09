@@ -102,9 +102,32 @@ class ParseListingTests(unittest.TestCase):
         root = scraper.parse_listing(fixture("root.html"))
         self.assertEqual(
             root.folders,
-            ("Acorn", "Amstrad - CPC", "IBM - PC & Compatibles", "Sinclair - ZX Spectrum +3"),
+            ("Nintendo", "SEGA", "Sony - PlayStation 2", "Sony - PlayStation Portable"),
         )
         self.assertEqual(root.files, ())
+
+    def test_legacy_query_links_still_parse(self):
+        markup = (
+            '<div class="list">'
+            '<div class="row"><a href="?dir=Nintendo%2FWii%2FCDN">📁 CDN</a></div>'
+            '<div class="row"><a href="?file=Nintendo%2FWii%2FGame+%28USA%29.7z">📄 Game (USA)</a>'
+            '<span class="file-meta">2026-08-27 • 1 MB</span></div>'
+            "</div>"
+        )
+        listing = scraper.parse_listing(markup)
+        self.assertEqual(listing.folders, ("Nintendo/Wii/CDN",))
+        self.assertEqual([f.path for f in listing.files], ["Nintendo/Wii/Game (USA).7z"])
+
+    def test_dotted_folder_is_not_a_file(self):
+        markup = (
+            '<div class="list">'
+            '<div class="row"><a href="/Nintendo/Nintendo%20Entertainment%20System/NES2.0">NES2.0</a></div>'
+            '<div class="row"><a href="/Nintendo/Wii/Game%20(USA).7z">Game (USA)</a></div>'
+            "</div>"
+        )
+        listing = scraper.parse_listing(markup)
+        self.assertEqual(listing.folders, ("Nintendo/Nintendo Entertainment System/NES2.0",))
+        self.assertEqual([f.path for f in listing.files], ["Nintendo/Wii/Game (USA).7z"])
 
     def test_not_found_page_is_an_error(self):
         with self.assertRaisesRegex(scraper.ListingError, "not found"):
@@ -162,8 +185,25 @@ class BuildEntryTests(unittest.TestCase):
         self.assertEqual((entry["console"], entry["folder"]), ("Wii", "/Nintendo/Wii"))
 
     def test_file_directly_under_a_root_has_no_console(self):
-        entry = self.entry("Amstrad - CPC/Thing.7z")
-        self.assertEqual((entry["console"], entry["folder"]), ("", "/Amstrad - CPC"))
+        entry = self.entry("Acme/Thing.7z")
+        self.assertEqual((entry["console"], entry["folder"]), ("", "/Acme"))
+
+    def test_sony_top_level_folders_map_to_sony_platforms(self):
+        entry = self.entry("Sony - PlayStation 2/T-En/Game (USA).zip")
+        self.assertEqual(entry["id"], "/Sony - PlayStation 2/T-En/Game (USA).zip")
+        self.assertEqual((entry["company"], entry["console"]), ("SONY", "PlayStation 2"))
+
+        entry = self.entry("Sony - PlayStation Portable/Game.7z")
+        self.assertEqual((entry["company"], entry["console"]), ("SONY", "PlayStation Portable"))
+
+        entry = self.entry("Sony - PlayStation/Game.7z")
+        self.assertEqual((entry["company"], entry["console"]), ("SONY", "PlayStation"))
+
+    def test_longest_prefix_wins_for_similar_names(self):
+        entry = self.entry("Nintendo/Game Boy Color/Game.7z")
+        self.assertEqual(entry["console"], "Game Boy Color")
+        entry = self.entry("SEGA/Mega Drive - Genesis/Game.7z")
+        self.assertEqual((entry["company"], entry["console"]), ("SEGA", "Mega Drive - Genesis"))
 
     def test_search_text_is_lowercase_and_accent_free(self):
         text = self.entry("Nintendo/Wii/Game.7z")["searchText"]
@@ -243,6 +283,16 @@ class ValidateTests(unittest.TestCase):
 
     def test_small_drop_is_fine(self):
         self.assertEqual(scraper.validate(entries_for("Nintendo", 1500), ["Nintendo"], 1600, False), [])
+
+    def test_platform_root_needs_that_platform(self):
+        wii = [
+            scraper.build_entry(scraper.FileRow(path=f"Nintendo/Wii/game{i}.7z", title=f"game{i}", date="", size=""))
+            for i in range(1500)
+        ]
+        self.assertEqual(scraper.validate(wii, ["Nintendo/Wii"], None, False), [])
+        problems = scraper.validate(wii, ["Nintendo/Wii", "Sony - PlayStation 2"], None, False)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("SONY/'PlayStation 2'", problems[0])
 
 
 class OutputTests(unittest.TestCase):
@@ -373,6 +423,16 @@ class RunTests(unittest.TestCase):
         meta = json.loads((self.out / "meta.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["totalFiles"], 1200)
 
+    def test_schema_change_ignores_the_shrink_guard(self):
+        (self.out / "meta.json").write_text(
+            json.dumps({"schema": 2, "totalFiles": 999999, "contentHash": "old"}), encoding="utf-8"
+        )
+        code = scraper.run(FakeSource(big_tree(600)), ("Nintendo", "SEGA"), self.out)
+        self.assertEqual(code, 0)
+        meta = json.loads((self.out / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["schema"], scraper.SCHEMA_VERSION)
+        self.assertEqual(meta["totalFiles"], 1200)
+
     def test_unreachable_source_fails(self):
         class Down:
             def listing(self, path):
@@ -395,22 +455,29 @@ class ClientTests(unittest.TestCase):
         with mock.patch.object(requests.Session, "get", return_value=self.fake_response(fixture("root.html"))) as get:
             self.assertEqual(len(client.listing("").folders), 4)
         self.assertEqual(get.call_args.args[0], "https://example.test/")
-        self.assertIsNone(get.call_args.kwargs["params"])
+        self.assertNotIn("params", get.call_args.kwargs)
 
-    def test_directory_request_sends_the_path_as_a_query(self):
+    def test_directory_request_uses_the_path_in_the_url(self):
         client = scraper.Client("https://example.test", delay=0)
         with mock.patch.object(requests.Session, "get", return_value=self.fake_response(fixture("directory.html"))) as get:
             client.listing("Nintendo/Wii")
-        self.assertEqual(get.call_args.kwargs["params"], {"dir": "Nintendo/Wii"})
+        self.assertEqual(get.call_args.args[0], "https://example.test/Nintendo/Wii")
+        self.assertNotIn("params", get.call_args.kwargs)
+
+    def test_directory_request_encodes_the_path(self):
+        client = scraper.Client("https://example.test", delay=0)
+        with mock.patch.object(requests.Session, "get", return_value=self.fake_response(fixture("directory.html"))) as get:
+            client.listing("Nintendo/Game & Watch")
+        self.assertEqual(get.call_args.args[0], "https://example.test/Nintendo/Game%20%26%20Watch")
 
     def test_network_errors_become_listing_errors(self):
-        client = scraper.Client("https://example.test", delay=0)
+        client = scraper.Client("https://example.test", delay=0, retry_pause=0)
         with mock.patch.object(requests.Session, "get", side_effect=requests.ConnectionError("boom")):
             with self.assertRaisesRegex(scraper.ListingError, "request failed"):
                 client.listing("Nintendo")
 
     def test_http_errors_become_listing_errors(self):
-        client = scraper.Client("https://example.test", delay=0)
+        client = scraper.Client("https://example.test", delay=0, retry_pause=0)
         response = self.fake_response(b"")
         response.raise_for_status.side_effect = requests.HTTPError("403 Forbidden")
         with mock.patch.object(requests.Session, "get", return_value=response):
@@ -440,12 +507,22 @@ class CliTests(unittest.TestCase):
         self.assertFalse(args.dry_run)
 
     def test_repeatable_roots(self):
-        args = scraper.parse_args(["--root", "Nintendo", "--root", "SEGA", "--dry-run", "--allow-shrink"])
-        self.assertEqual(args.roots, ["Nintendo", "SEGA"])
+        args = scraper.parse_args(["--root", "Nintendo/Wii", "--root", "Sony - PlayStation 2", "--dry-run", "--allow-shrink"])
+        self.assertEqual(args.roots, ["Nintendo/Wii", "Sony - PlayStation 2"])
         self.assertTrue(args.dry_run and args.allow_shrink)
 
     def test_every_configured_root_is_unique(self):
         self.assertEqual(len(scraper.ROOTS), len(set(scraper.ROOTS)))
+
+    def test_only_popular_platforms_up_to_the_wii_psp_era(self):
+        self.assertEqual(len(scraper.PLATFORMS), 20)
+        consoles = {(company, console) for _prefix, company, console in scraper.PLATFORMS}
+        for newer in [("Nintendo", "Wii U"), ("Nintendo", "3DS"), ("SONY", "PlayStation 3 (T-En)")]:
+            self.assertNotIn(newer, consoles)
+        self.assertIn(("Nintendo", "Wii"), consoles)
+        self.assertIn(("SONY", "PlayStation Portable"), consoles)
+        self.assertIn(("SONY", "PlayStation 2"), consoles)
+        self.assertIn(("Nintendo", "GameCube"), consoles)
 
 
 if __name__ == "__main__":
