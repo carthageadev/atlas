@@ -1,9 +1,9 @@
 {
   "schema": 3,
-  "generatedAt": "2026-12-09T22:04:52Z",
+  "generatedAt": "2026-12-09T22:09:03Z",
   "baseUrl": "https://lolroms.com",
-  "totalFiles": 87063,
-  "contentHash": "be5308aeb175e96338927484474ce4a0c568773cfb95f85a8cbf1b56005f714e",
+  "totalFiles": 87064,
+  "contentHash": "21e08414889f47497ca759e01be518bff719f9baffb9d97d1d20918d90931662",
   "companies": [
     "Nintendo",
     "SEGA",
@@ -49,7 +49,7 @@
     "SEGA - Mega Drive - Genesis": 5633,
     "SEGA - SG-1000 - SC-3000": 253,
     "SEGA - Saturn": 2606,
-    "SONY - PlayStation": 11281,
+    "SONY - PlayStation": 11282,
     "SONY - PlayStation 2": 11080,
     "SONY - PlayStation Portable": 4249
   }
