@@ -88,7 +88,7 @@ jobs:
             echo "index unchanged"
             exit 0
           fi
-          git commit -m "chore: update index $(date -u +%Y-%m-%dT%H:%M:%SZ) [skip ci]"
+          git commit -m "index [skip ci]"
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then
               exit 0
